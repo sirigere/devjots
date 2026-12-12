@@ -1,5 +1,17 @@
 ---
 layout: default
 ---
-
-{% include blogs.html %}
+<section class="hero">
+  <div class="shell hero-inner">
+    <p class="eyebrow">Notes on software engineering</p>
+    <h1>Ideas, experiments, and lessons from building software.</h1>
+    <p class="hero-summary">Writing about .NET, Azure, infrastructure, architecture, and the tools that help teams deliver better software.</p>
+  </div>
+</section>
+<section class="shell content-section">
+  <div class="section-heading">
+    <div><p class="eyebrow">The journal</p><h2>Recent articles</h2></div>
+    <a href="/blog.html">View all posts <span aria-hidden="true">&rarr;</span></a>
+  </div>
+  {% include blogs.html %}
+</section>

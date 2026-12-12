@@ -1,28 +1,31 @@
 ---
 layout: default
 ---
-<br/>
-<h1>{{ page.title }}</h1>
-<p>{{ page.date | date_to_string }} - {{ page.author }}</p>
-
-{{ content }}
-
-{% if page.comments %} 
-
-<p><hr/></p>
-<br/>
-<p>
-Do let me know if you have any clarification/suggestion on this post. I will be happy to know your feedback!
-</p>
-<div id="disqus_thread"></div>
-<script>
-
-var disqus_config = function () {
-    this.page.url = "https://devjots.com{{page.url}}";
-    this.page.identifier = "{{page.identifier}}";
-}
-
-</script>
-<script src="https://sirigere.disqus.com/embed.js"></script>
-<noscript>Please enable JavaScript to view the <a href="https://disqus.com/?ref_noscript">comments powered by Disqus.</a></noscript>
-{% endif %}
+<article class="article-page">
+  <header class="article-header shell-narrow">
+    {% if page.categories.first %}<p class="article-category">{{ page.categories.first }}</p>{% endif %}
+    <h1>{{ page.title }}</h1>
+    <div class="article-meta">
+      <span>{{ page.author | default: "Sanjeev" }}</span>
+      <span aria-hidden="true">&middot;</span>
+      <time datetime="{{ page.date | date_to_xmlschema }}">{{ page.date | date: "%B %-d, %Y" }}</time>
+      <span aria-hidden="true">&middot;</span>
+      {% assign words = content | number_of_words %}<span>{{ words | divided_by: 220 | plus: 1 }} min read</span>
+    </div>
+  </header>
+  <div class="article-content shell-narrow">{{ content }}</div>
+  {% if page.comments %}
+  <section class="article-feedback shell-narrow" aria-label="Post feedback">
+    <p>Have a clarification or suggestion? I would be happy to hear your feedback.</p>
+    <div id="disqus_thread"></div>
+    <script>
+      var disqus_config = function () {
+        this.page.url = "https://devjots.com{{ page.url }}";
+        this.page.identifier = "{{ page.identifier }}";
+      };
+    </script>
+    <script src="https://sirigere.disqus.com/embed.js"></script>
+    <noscript>Please enable JavaScript to view the comments powered by Disqus.</noscript>
+  </section>
+  {% endif %}
+</article>
