@@ -189,8 +189,6 @@ resource "terraform_data" "app_service_extension" {
     var.app_resource_id,
     var.extension_name,
     var.extension_version,
-    var.extension_cdn_url,
-    var.package_checksum,
   ]
 
   provisioner "local-exec" {
@@ -335,8 +333,6 @@ triggers_replace = [
   var.app_resource_id,
   var.extension_name,
   var.extension_version,
-  var.extension_cdn_url,
-  var.package_checksum,
 ]
 ```
 
