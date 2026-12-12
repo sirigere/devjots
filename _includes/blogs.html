@@ -1,6 +1,5 @@
 <section class="post-list" aria-label="Blog posts">
   {% for post in site.posts %}
-  {% if post.identifier contains '-' %}{% continue %}{% endif %}
   <article class="post-card">
     <div class="post-card-meta">
       {% if post.categories.first %}<span class="category">{{ post.categories.first }}</span>{% endif %}
