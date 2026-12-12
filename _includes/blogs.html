@@ -5,7 +5,15 @@
       {% if post.categories.first %}<span class="category">{{ post.categories.first }}</span>{% endif %}
       <time datetime="{{ post.date | date_to_xmlschema }}">{{ post.date | date: "%B %-d, %Y" }}</time>
     </div>
-    <h2><a href="{{ post.url }}">{{ post.title }}</a></h2>
+    <h2>
+      <span class="tech-pen" aria-hidden="true">
+        <svg viewBox="0 0 24 24" role="img">
+          <path d="M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Z"/>
+          <path d="M14 7l3 3M6.5 16l1.5 1.5"/>
+        </svg>
+      </span>
+      <a href="{{ post.url }}">{{ post.title }}</a>
+    </h2>
     <p>{{ post.excerpt | strip_html | truncate: 180 }}</p>
     <a class="read-link" href="{{ post.url }}" aria-label="Read {{ post.title }}">Read article <span aria-hidden="true">&rarr;</span></a>
   </article>

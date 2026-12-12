@@ -224,6 +224,29 @@ a:hover { text-decoration: underline; }
   line-height: 1.25;
 }
 
+.tech-pen {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  margin-right: 8px;
+  place-items: center;
+  vertical-align: 2px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tech-pen svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
 .post-card h2 a { color: var(--ink); }
 .post-card h2 a:hover { color: var(--accent); text-decoration: none; }
 .post-card > p { margin: 0 0 18px; color: var(--muted); }
