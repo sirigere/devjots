@@ -298,7 +298,30 @@ a:hover { text-decoration: underline; }
   letter-spacing: -0.02em;
 }
 
-.article-content h2 { font-size: 1.8rem; }
+.article-content h2 {
+  position: relative;
+  padding-left: 42px;
+  font-size: 1.8rem;
+}
+
+.article-content h2::before {
+  content: "✎";
+  position: absolute;
+  left: 0;
+  top: 0.12em;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: "Segoe UI Symbol", "Noto Sans Symbols", sans-serif;
+  font-size: 0.78em;
+  line-height: 1;
+  letter-spacing: 0;
+}
 .article-content h3 { font-size: 1.45rem; }
 .article-content h4 { font-size: 1.2rem; }
 .article-content p { margin: 0 0 1.35em; }
