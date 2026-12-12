@@ -8,86 +8,59 @@ identifier: Terraform-Datadog-AppService-Extension
 title: Installing the Datadog App Service Extension with Terraform
 ---
 
-Installing or upgrading a Datadog site extension on Azure App Service requires more care than
-running a conventional Terraform resource. When applications run across multiple stacks,
-subscriptions, and private networks, lifecycle ordering and repeatability become important.
+Recently, I needed to install the Datadog site extension across several Azure App Service
+applications. The applications use different technology stacks, and some use private
+endpoints, so this needed to be reliable, reusable, and easy to roll out.
 
-While installing the Datadog extension on several App Service applications, I found that the
-reliable sequence is:
+The result was a Terraform module that follows a simple stop-install-start lifecycle:
 
-1. Stop the application.
-2. Download the verified extension package.
-3. Install or upgrade the extension.
-4. Verify the installed extension and version.
-5. Start the application.
-6. Repeat with retries for transient failures.
+1. Stop the App Service application.
+2. Install or upgrade the extension.
+3. Verify that the requested version is installed.
+4. Start the application again.
 
-This article describes the reusable Terraform module pattern that grew out of that work.
-The exact Datadog CDN URL, package format, extension name, and installation command must
-be confirmed for each deployment environment. Those values should remain explicit inputs
-rather than being guessed or hard-coded in a generic module.
+This is a description of the approach and lessons learned, not a drop-in implementation.
+The exact Datadog package URL and installation details should be verified for your
+environment.
 
 ## Start with the Application Lifecycle
 
-The stop-install-start sequence is important because an application may continue executing
-while its runtime files are being changed. Changing the extension during active requests can
-produce inconsistent behavior, partial deployments, or a process that is still loaded with
-the previous version.
+Stopping the application before installing or upgrading the extension is important. It
+reduces the chance of an application process continuing to use files while they are being
+changed.
 
-```text
-Stop
-  |
-  +--> Wait for Azure to complete the stop
-  |
-Download package
-  |
-Install extension
-  |
-Verify extension and version
-  |
-Start
-```
+The module should also restore the application to a running state if installation fails.
+That recovery behavior should not hide the original failure; Terraform should still report
+the operation as unsuccessful.
 
-The module should always attempt to start the application after a failure. This behavior
-protects availability, but it must not hide the original installation error. Terraform should
-still report the lifecycle operation as failed.
-
-## Why AzApi Was Not the Final Design
-
-AzApi is useful for Azure operations that do not have a mature provider resource. I initially
-used it to control the extension lifecycle, but the implementation did not provide enough
-control over retries, package download, validation, and failure recovery.
-
-The final design used Azure CLI for application stop and start:
+I used Azure CLI for the App Service stop and start operations:
 
 ```powershell
 az webapp stop --ids $AppResourceId
 az webapp start --ids $AppResourceId
 ```
 
-Package retrieval and lifecycle control were handled with PowerShell:
+## Why AzApi Was Not the Final Design
 
-```powershell
-Invoke-WebRequest `
-    -Uri $CdnUrl `
-    -OutFile $PackagePath `
-    -MaximumRedirection 10 `
-    -UseBasicParsing
-```
+My initial implementation used the AzApi provider. It worked for experimenting with Azure
+operations, but it did not give me enough control over the complete lifecycle for a
+multi-application rollout.
 
-Azure CLI was the right fit for lifecycle operations. It was not the right mechanism for
-automating every installation step, because installation needs the verified Datadog package
-procedure and explicit package or version validation.
+The requirements included retrying temporary failures, downloading the package, verifying
+the installed version, stopping and starting the application, and making the operation
+safe to run again.
 
-## Terraform Parallelism Can Amplify Failures
+For this module, a lifecycle script was easier to understand and maintain. AzApi was no
+longer needed for this extension operation.
 
-Terraform defaults to parallel operations. A parallelism of 10 caused many simultaneous
-extension installations to fail.
+## Terraform Parallelism Amplified Failures
 
-I had initially used Azure CLI for the installation too, but parallel execution made that
-approach unreliable. Switching the installation step to PowerShell `Invoke-WebRequest`
-worked for retrieving the verified package and gave the module a simpler, more predictable
-installation workflow. Azure CLI still made sense for stop and start:
+I also used Azure CLI for the extension installation at first. When Terraform ran with a
+parallelism of 10, multiple installations failed at the same time.
+
+I switched the installation step to PowerShell `Invoke-WebRequest` to retrieve the verified
+package from the CDN URL. Azure CLI continued to make sense for stopping and starting the
+application:
 
 ```powershell
 az webapp stop --ids $AppResourceId
@@ -95,238 +68,40 @@ Invoke-WebRequest -Uri $CdnUrl -OutFile $PackagePath -UseBasicParsing
 az webapp start --ids $AppResourceId
 ```
 
-The likely contributing factors include Azure throttling, CDN availability, application
-restart activity, network limits on the Terraform runner, and insufficient time for a
-previous installation to settle.
+Azure throttling, CDN availability, application restarts, and runner network limits can all
+contribute to failures during a large rollout. In my environment, controlling parallelism
+and adding retries was necessary.
 
-Start a rollout with low parallelism:
+I began the rollout with:
 
 ```shell
 terraform apply -parallelism=1
 ```
 
-After verifying the application lifecycle, increase parallelism gradually:
+Parallelism was increased gradually only after validating the subscription, region, and
+runner. A low initial parallelism is much safer than discovering limits across dozens of
+applications at once.
 
-```shell
-terraform apply -parallelism=2
-terraform apply -parallelism=5
-```
+## Made the Solution Reusable
 
-Choose the final limit only after measuring the target subscription and region. The module
-can also stagger operations or use a separate rollout map, but Terraform parallelism alone
-should not be used as the retry mechanism.
+I wrapped the lifecycle in a Terraform module with explicit inputs for:
 
-## Build a Reusable Module
+- App Service resource ID
+- Application name
+- Optional deployment slot
+- Extension name
+- Extension version
+- CDN URL
+- Retry count and retry delay
 
-A useful module separates external lifecycle operations from the infrastructure that creates
-the App Services.
+The extension name was deliberately an input. It should not be inferred from a generic
+application name or package filename. This matters because the extension name can vary
+across technology stacks.
 
-```text
-modules/app-service-extension/
-  main.tf
-  variables.tf
-  outputs.tf
-  scripts/install-extension.ps1
-```
+I used `terraform_data` to represent the externally managed lifecycle operation and rerun
+it when the desired values changed.
 
-### Variables
-
-The module should receive the application identity and desired extension state explicitly:
-
-```hcl
-variable "app_resource_id" {
-  type = string
-}
-
-variable "app_name" {
-  type = string
-}
-
-variable "slot_name" {
-  type    = string
-  default = null
-}
-
-variable "extension_name" {
-  type = string
-}
-
-variable "extension_version" {
-  type = string
-}
-
-variable "extension_cdn_url" {
-  type = string
-}
-
-variable "package_checksum" {
-  type    = string
-  default = null
-}
-
-variable "max_retries" {
-  type    = number
-  default = 5
-}
-
-variable "retry_delay_seconds" {
-  type    = number
-  default = 15
-}
-```
-
-The extension name is deliberately an input. It must not be inferred from a generic
-application name or package filename.
-
-### External Lifecycle Resource
-
-Terraform's `terraform_data` resource can represent an external operation and rerun it when
-the desired inputs change:
-
-```hcl
-resource "terraform_data" "app_service_extension" {
-  triggers_replace = [
-    var.app_resource_id,
-    var.extension_name,
-    var.extension_version,
-  ]
-
-  provisioner "local-exec" {
-    environment = {
-      APP_RESOURCE_ID   = var.app_resource_id
-      APP_NAME          = var.app_name
-      SLOT_NAME         = var.slot_name == null ? "" : var.slot_name
-      EXTENSION_NAME    = var.extension_name
-      EXTENSION_VERSION = var.extension_version
-      CDN_URL           = var.extension_cdn_url
-      MAX_RETRIES       = tostring(var.max_retries)
-      RETRY_DELAY       = tostring(var.retry_delay_seconds)
-    }
-
-    command = "pwsh -NoProfile -File ${path.module}/scripts/install-extension.ps1"
-  }
-}
-```
-
-Use the resource type supported by the Terraform version in the repository. A mature
-module should also avoid running against multiple slot names unless slot behavior has been
-explicitly tested.
-
-## PowerShell Lifecycle Script
-
-A compact module script should stop the application, install the package, verify the version,
-and always start the application:
-
-```powershell
-$ErrorActionPreference = "Stop"
-
-function Invoke-WithRetry {
-    param(
-        [Parameter(Mandatory)]
-        [scriptblock]$Operation,
-        [Parameter(Mandatory)]
-        [string]$Description
-    )
-
-    $maxRetries = [int]$env:MAX_RETRIES
-    $delay = [int]$env:RETRY_DELAY
-
-    for ($attempt = 1; $attempt -le $maxRetries; $attempt++) {
-        try {
-            & $Operation
-            return
-        }
-        catch {
-            if ($attempt -eq $maxRetries) {
-                throw "$Description failed after $maxRetries attempts: $($_.Exception.Message)"
-            }
-
-            $backoff = $delay * [Math]::Pow(2, $attempt - 1)
-            Write-Warning "$Description failed. Retrying in $backoff seconds."
-            Start-Sleep -Seconds $backoff
-        }
-    }
-}
-
-function Stop-App {
-    Invoke-WithRetry -Description "Stopping App Service" -Operation {
-        az webapp stop --ids $env:APP_RESOURCE_ID
-        if ($LASTEXITCODE -ne 0) {
-            throw "Azure CLI failed to stop App Service."
-        }
-    }
-}
-
-function Start-App {
-    Invoke-WithRetry -Description "Starting App Service" -Operation {
-        az webapp start --ids $env:APP_RESOURCE_ID
-        if ($LASTEXITCODE -ne 0) {
-            throw "Azure CLI failed to start App Service."
-        }
-    }
-}
-
-function Install-Extension {
-    Invoke-WithRetry -Description "Downloading the extension" -Operation {
-        $packageDirectory = Join-Path ([IO.Path]::GetTempPath()) "app-service-extension"
-        $packagePath = Join-Path $packageDirectory "$env:EXTENSION_NAME-$env:EXTENSION_VERSION.package"
-
-        New-Item -ItemType Directory -Force -Path $packageDirectory | Out-Null
-        Remove-Item -Force -ErrorAction SilentlyContinue $packagePath
-
-        Invoke-WebRequest `
-            -Uri $env:CDN_URL `
-            -OutFile $packagePath `
-            -MaximumRedirection 10 `
-            -UseBasicParsing
-
-        if (-not (Test-Path $packagePath)) {
-            throw "The extension package was not downloaded."
-        }
-    }
-
-    # Replace this section with the verified package installation procedure
-    # for the target App Service runtime and Datadog extension release.
-}
-
-function Confirm-InstalledVersion {
-    # Query the supported App Service location or management API and compare
-    # the observed extension name and version with EXTENSION_NAME and
-    # EXTENSION_VERSION. Propagation may require verification retries.
-}
-
-Stop-App
-
-try {
-    Install-Extension
-    Confirm-InstalledVersion
-}
-finally {
-    Start-App
-}
-```
-
-The package installation and version verification sections are intentionally
-environment-specific. The exact Datadog package format and supported verification method
-must be obtained from the package or release documentation used by the organization.
-
-## Always Verify the Installed Version
-
-Terraform state can show that a resource ran successfully even when Azure has drifted or the
-extension was not installed completely.
-
-The verification phase should:
-
-- Read the installed extension name.
-- Read the installed extension version.
-- Compare the result with the requested values.
-- Distinguish missing, wrong, partial, and old installations.
-- Retry only temporary propagation failures.
-- Fail conclusively when the observed version does not match after retries.
-
-The CDN URL alone is not sufficient for drift detection. Package URLs can remain unchanged
-while content changes, depending on the release process. A package checksum or immutable
-release identifier should be included when available.
+The useful replacement triggers were:
 
 ```hcl
 triggers_replace = [
@@ -336,49 +111,15 @@ triggers_replace = [
 ]
 ```
 
-After a manual removal or version change, running Terraform again should trigger the
-lifecycle resource and restore the desired state.
+This makes changes to the application or requested extension version trigger a new
+lifecycle operation.
 
-## Extension Names Vary Across Technology Stacks
+## Private Endpoints Need an Explicit Dependency
 
-Do not assume that one extension name works for every runtime. The name and package can vary
-for applications such as .NET, Java, Node.js, and other deployment stacks. The appropriate
-combination should be stored in application configuration:
+For applications that do not allow public network access, private endpoint creation must
+finish before the extension installation starts.
 
-```hcl
-applications = {
-  dotnet-app = {
-    app_name          = "orders-api"
-    extension_name    = "verified-dotnet-extension-name"
-    extension_version = "verified-dotnet-extension-version"
-  }
-
-  node-app = {
-    app_name          = "customer-worker"
-    extension_name    = "verified-node-extension-name"
-    extension_version = "verified-node-extension-version"
-  }
-}
-```
-
-The values in this example are placeholders. Before a rollout, confirm:
-
-- The supported extension name for each stack.
-- Whether the package is slot-specific or shared.
-- Whether different runtimes require different package locations.
-- Whether slot-specific start and stop arguments are needed.
-- Whether application restart behavior differs by runtime.
-
-Keeping extension names explicit prevents a generic module from silently targeting the
-wrong runtime.
-
-## Private Endpoints Change the Dependency Graph
-
-When public network access to App Service is disabled, the private endpoint and DNS routing
-must exist before extension installation begins.
-
-The Terraform resource that performs the lifecycle operation should depend on the private
-endpoint resource:
+The Terraform lifecycle resource should declare the private endpoint as a dependency:
 
 ```hcl
 resource "terraform_data" "private_app_extension" {
@@ -387,93 +128,78 @@ resource "terraform_data" "private_app_extension" {
   depends_on = [
     azurerm_private_endpoint.app
   ]
-
-  provisioner "local-exec" {
-    command = "pwsh -NoProfile -File ./install-extension.ps1"
-  }
 }
 ```
 
-A private endpoint dependency controls ordering, but it does not guarantee network
-accessibility. DNS resolution and routing from the Terraform runner must also be tested.
-The runner may need access to both private App Service routes and the public CDN.
+This dependency controls execution order. It does not guarantee network access. DNS,
+private routing, and access from the Terraform runner must also be available.
 
-If public access is enabled, the private endpoint dependency is unnecessary. For private
-applications, adding the dependency prevents a race where the installation starts before
-private networking is ready.
+We therefore made the private endpoint dependency conditional for private applications.
+Public applications do not need the dependency.
+
+## Verify the Version
+
+A successful download or installation script is not enough. Terraform also needs to verify
+that the requested extension name and version are present.
+
+The verification logic should distinguish:
+
+- Extension missing
+- Wrong extension version
+- Partial installation
+- Temporary propagation delay
+- Permanent configuration error
+
+Temporary propagation failures can be retried. A definite mismatch should fail the
+operation.
+
+Running Terraform again should also detect drift and repair a manually removed or changed
+extension.
+
+## Extension Names Vary by Stack
+
+The module should keep the extension name explicit, because the same Datadog extension may
+not apply to every runtime in the same way.
+
+For example, .NET, Java, Node.js, and other deployment stacks may use different package or
+extension names. The application configuration should contain the stack-specific values
+rather than relying on one global name.
+
+Slot-specific installations require additional care. We confirmed how installation,
+version verification, stop, and start behave for each deployment model before expanding the
+rollout.
 
 ## Retry Strategy
 
-Retries should cover transient CDN, DNS, Azure throttling, stop, start, and verification
-failures. A sensible starting sequence is 15, 30, 60, 120, and 240 seconds.
+Retries covered temporary CDN download, DNS, Azure throttling, stop, start, and verification
+failures.
 
-Do not retry deterministic failures such as:
+At first, I used delays such as 15, 30, 60, 120, and 240 seconds. The exact retry count and
+timeout should match the environment and application startup time.
 
-- Missing application identity.
-- Invalid CDN URL or missing package.
-- Unsupported extension name.
-- Authentication failure.
-- A confirmed wrong version that cannot be resolved by waiting.
+Some failures should not be retried:
 
-Every retry should preserve the last useful error and attempt count. A package download
-failure and an application start failure should be reported independently.
+- Missing application identity
+- Invalid CDN URL or missing package
+- Unsupported extension name
+- Authentication failure
+- A confirmed wrong version that cannot be resolved by waiting
 
-The application should not remain stopped indefinitely after an installation failure.
-The script should use a `finally`-style start operation so that an installation or
-verification exception cannot accidentally skip recovery.
+The module should always preserve the original installation error and attempt application
+start recovery separately.
 
-## Apply Across Many Applications
+## Rollout Approach
 
-Map applications to the reusable module with `for_each`:
+I applied the module in small groups:
 
-```hcl
-module "datadog_extension" {
-  for_each = var.applications
-  source   = "./modules/app-service-extension"
+1. One pilot application
+2. A public network application
+3. A private network application
+4. Application groups by environment or technology stack
 
-  app_resource_id     = each.value.app_resource_id
-  app_name            = each.value.app_name
-  slot_name           = try(each.value.slot_name, null)
-  extension_name      = each.value.extension_name
-  extension_version   = each.value.extension_version
-  extension_cdn_url   = var.datadog_extension_cdn_url
-  package_checksum    = try(each.value.package_checksum, null)
-  max_retries         = 5
-  retry_delay_seconds = 15
-}
-```
+Before broad rollout, we tested installation failure and forced recovery, private endpoint
+networking, version drift, and stop/start behavior.
 
-Roll out in small groups:
-
-1. Start with one pilot application.
-2. Test public and private network configurations.
-3. Verify stop, install, version check, and start.
-4. Test installation failure and forced recovery.
-5. Run with `-parallelism=1`.
-6. Increase parallelism gradually.
-7. Roll out by environment or application group.
-
-Avoid applying an unbounded `for_each` across hundreds of applications until the lifecycle
-has been measured in production-like conditions.
-
-## Production Checklist
-
-Before broad rollout, confirm:
-
-- The exact CDN URL and package format.
-- The exact installation procedure.
-- The extension name for every runtime.
-- Whether the extension is slot-specific.
-- The supported method for reading installed versions.
-- Whether package URLs are immutable or require a checksum.
-- Private endpoint DNS and runner routing.
-- Azure CLI authentication and required permissions.
-- Retry and timeout behavior.
-- Stop and start behavior for deployment slots.
-- Recovery after download, install, verification, and start failures.
-- Terraform drift behavior after manual changes.
-
-The result is not simply a wrapper around AzApi or an Azure CLI loop. It is a controlled
-lifecycle module that uses Azure CLI for App Service start and stop, PowerShell and
-`Invoke-WebRequest` for verified package retrieval, explicit extension identity, private
-network dependencies, bounded retries, and independent drift verification.
+This approach turned a fragile one-time installation into a reusable Terraform lifecycle:
+Azure CLI for stop and start, `Invoke-WebRequest` for package retrieval, explicit extension
+inputs, private endpoint ordering, retries, and version verification.
