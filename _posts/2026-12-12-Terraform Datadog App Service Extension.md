@@ -5,7 +5,7 @@ comments: true
 categories: [Azure, Terraform, Datadog]
 tags: [Azure, AppService, Terraform, Datadog, PowerShell, SiteExtension]
 identifier: Terraform-Datadog-AppService-Extension
-title: Installing the Datadog App Service Extension with Terraform
+title: A Terraform App Service Extension Module
 ---
 
 Recently, I needed to install the Datadog site extension across several Azure App Service
