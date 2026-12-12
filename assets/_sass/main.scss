@@ -106,7 +106,11 @@ a:hover { text-decoration: underline; }
 
 .hero-inner {
   position: relative;
-  padding: 78px 0 82px;
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 42px 0 46px;
 }
 
 .hero-inner::after {
