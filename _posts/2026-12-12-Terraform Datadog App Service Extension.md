@@ -53,7 +53,7 @@ safe to run again.
 For this module, a lifecycle script was easier to understand and maintain. AzApi was no
 longer needed for this extension operation.
 
-## Terraform Parallelism Amplified Failures
+## Azure CLI and the Parallelism Problem
 
 I also used Azure CLI for the extension installation at first. When Terraform ran with a
 parallelism of 10, multiple installations failed at the same time.
@@ -68,19 +68,9 @@ Invoke-WebRequest -Uri $CdnUrl -OutFile $PackagePath -UseBasicParsing
 az webapp start --ids $AppResourceId
 ```
 
-Azure throttling, CDN availability, application restarts, and runner network limits can all
-contribute to failures during a large rollout. In my environment, controlling parallelism
-and adding retries was necessary.
-
-I began the rollout with:
-
-```shell
-terraform apply -parallelism=1
-```
-
-Parallelism was increased gradually only after validating the subscription, region, and
-runner. A low initial parallelism is much safer than discovering limits across dozens of
-applications at once.
+After switching to `Invoke-WebRequest`, Terraform's default parallelism of 10 was no longer
+a problem in this rollout. I did not need to tune or recommend changing Terraform
+parallelism to make the installations work.
 
 ## Made the Solution Reusable
 
