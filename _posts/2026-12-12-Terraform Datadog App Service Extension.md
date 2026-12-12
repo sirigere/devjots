@@ -84,6 +84,17 @@ procedure and explicit package or version validation.
 Terraform defaults to parallel operations. A parallelism of 10 caused many simultaneous
 extension installations to fail.
 
+I had initially used Azure CLI for the installation too, but parallel execution made that
+approach unreliable. Switching the installation step to PowerShell `Invoke-WebRequest`
+worked for retrieving the verified package and gave the module a simpler, more predictable
+installation workflow. Azure CLI still made sense for stop and start:
+
+```powershell
+az webapp stop --ids $AppResourceId
+Invoke-WebRequest -Uri $CdnUrl -OutFile $PackagePath -UseBasicParsing
+az webapp start --ids $AppResourceId
+```
+
 The likely contributing factors include Azure throttling, CDN availability, application
 restart activity, network limits on the Terraform runner, and insufficient time for a
 previous installation to settle.
